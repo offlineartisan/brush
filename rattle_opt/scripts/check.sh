@@ -6,10 +6,10 @@ cd "$DIR"
 
 export RATTLE_BAZEL_DISK_CACHE="${RATTLE_BAZEL_DISK_CACHE:-$HOME/.cache/rattle-bazel-disk-cache}"
 
-bazel test --disk_cache="$RATTLE_BAZEL_DISK_CACHE" --jobs=2 --nocache_test_results //base/... //opt/...
-bazel build --disk_cache="$RATTLE_BAZEL_DISK_CACHE" --jobs=2 //:brush_bridge //:libbrush_rattle.so
+bazel test --override_module=rattle="${RATTLE_DSP:-$HOME/rattle}/rattle" --override_module=rattle_dsp_proofs="${RATTLE_DSP:-$HOME/rattle}/proofs" --disk_cache="$RATTLE_BAZEL_DISK_CACHE" --jobs=2 --nocache_test_results //base/... //opt/...
+bazel build --override_module=rattle="${RATTLE_DSP:-$HOME/rattle}/rattle" --override_module=rattle_dsp_proofs="${RATTLE_DSP:-$HOME/rattle}/proofs" --disk_cache="$RATTLE_BAZEL_DISK_CACHE" --jobs=2 //:brush_bridge //:libbrush_rattle.so
 
-python3 /home/offlineartisan/rattle/docs/dsp/tools/dup_scan.py --min 2 --extra "$DIR"
+python3 ${RATTLE_DSP:-$HOME/rattle}/docs/dsp/tools/dup_scan.py --min 2 --extra "$DIR"
 
 mkdir -p build
 cp -f bazel-bin/libbrush_rattle.so build/
