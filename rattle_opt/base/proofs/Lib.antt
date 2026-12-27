@@ -1,0 +1,71 @@
+-- SPDX-License-Identifier: Apache-2.0
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌/◌, ◌<◌
+from Rattle.brush_base.crate.needs use
+    decode_quat_batch_base-loop-q-preserved-goal, decode_quat_one_base-returns-clause-vals-goal
+from Rattle.brush_base.specs use clane_f32, quat_brush_lane
+from Rattle.core.specs.Lemmas.Auto use auto, with_elements, with_lists
+from Rattle.dsp_core.specs.Lemmas.Canon use canon, greatest-canon-l
+from Rattle.dsp_core.specs.Lemmas.IntSimdLanes use get_elem_to_get_or
+from Rattle.dsp_core.specs.Lemmas.SimdLanes use elem_lane_f32
+from RattleIeee.Float use canonicalize
+from native.Bits use bit_and-two-pow-sub-one
+from native.List use elements, get_elem?-eq-get_or, get_or, lengths
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+pub ruleset default_tactic =
+    ( auto, with_elements, with_lists, canon, elements, lengths, elem_lane_f32
+    , get_elem?-eq-get_or, bit_and-two-pow-sub-one, greatest-canon-l )
+
+pub decode_quat_one_base-returns-clause-vals {𝓁} : decode_quat_one_base-returns-clause-vals-goal {𝓁}
+decode_quat_one_base-returns-clause-vals known j hj =
+    let h0 = bit_and-two-pow-sub-one 10 known.args.value in
+    let h1 = bit_and-two-pow-sub-one 10 (known.args.value / 1024) in
+    let h2 = bit_and-two-pow-sub-one 10 (known.args.value / 1048576) in
+    let hil = bit_and-two-pow-sub-one 2 (known.args.value / 1073741824) in
+    grind (canon, greatest-canon-l, h0, h1, h2, hil,
+           known.unorm10_to_comp_scalar-a.ensures.value,
+           known.unorm10_to_comp_scalar-b.ensures.value,
+           known.unorm10_to_comp_scalar-c.ensures.value,
+           known.mul32.ensures.value, known.mul32-2.ensures.value, known.mul32-3.ensures.value,
+           known.add32.ensures.value, known.add32-len_sq.ensures.value,
+           known.sub32.ensures.value, known.max-rad.ensures.value,
+           known.sqrt32_total-d.ensures.value, known.if-il-eq0.branch)
+
+pub decode_quat_batch_base-loop-q-preserved {𝓁} : decode_quat_batch_base-loop-q-preserved-goal {𝓁}
+decode_quat_batch_base-loop-q-preserved known =
+    ( omega
+    , grind only (lengths, known.loop-q.invariant)
+    , λ k hk j hj.
+        let cases : (k < known.loop-q.q) ⊎ (k ≡ known.loop-q.q) = omega in
+        elim cases [
+            inl lt ↦
+                let prev = known.loop-q.invariant.2 k lt j hj in
+                grind (elements, known.off.is, lt, hj, prev)
+          | inr eq ↦
+                let hsrc : known.element-src.value ≡ get_or known.args.src.now k 0 =
+                    get_elem_to_get_or known.args.src.now known.loop-q.q known.element-src.value known.element-src.is
+                    ∙ ap (λ idx. get_or known.args.src.now idx 0) (sym eq) in
+                let hval : clane_f32 known.decode_quat_one_base-out.result j
+                    ≡ canonicalize (quat_brush_lane (get_or known.args.src.now k 0) j) =
+                    known.decode_quat_one_base-out.ensures.vals j hj
+                    ∙ ap (λ w. canonicalize (quat_brush_lane w j)) hsrc in
+                let h0 = elem_lane_f32 known.decode_quat_one_base-out.result 0 0 known.element-out.value refl known.element-out.is in
+                let h1 = elem_lane_f32 known.decode_quat_one_base-out.result 1 1 known.element-out-2.value refl known.element-out-2.is in
+                let h2 = elem_lane_f32 known.decode_quat_one_base-out.result 2 2 known.element-out-3.value refl known.element-out-3.is in
+                let h3 = elem_lane_f32 known.decode_quat_one_base-out.result 3 3 known.element-out-4.value refl known.element-out-4.is in
+                let js : (j ≡ 0) ⊎ (j ≡ 1) ⊎ (j ≡ 2) ⊎ (j ≡ 3) = omega only hj in
+                elim js [
+                    inl j0 ↦ grind only (elements, known.off.is, eq, j0, known.loop-q.invariant.1, known.element-dst.is, known.element-dst-2.is, known.element-dst-3.is, known.element-dst-4.is, h0, hval)
+                  | inr r1 ↦ elim r1 [
+                        inl j1 ↦ grind only (elements, known.off.is, eq, j1, known.loop-q.invariant.1, known.element-dst.is, known.element-dst-2.is, known.element-dst-3.is, known.element-dst-4.is, h1, hval)
+                      | inr r2 ↦ elim r2 [
+                            inl j2 ↦ grind only (elements, known.off.is, eq, j2, known.loop-q.invariant.1, known.element-dst.is, known.element-dst-2.is, known.element-dst-3.is, known.element-dst-4.is, h2, hval)
+                          | inr j3 ↦ grind only (elements, known.off.is, eq, j3, known.loop-q.invariant.1, known.element-dst.is, known.element-dst-2.is, known.element-dst-3.is, known.element-dst-4.is, h3, hval)
+                        ]
+                    ]
+                ]
+        ] )

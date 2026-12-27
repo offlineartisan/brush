@@ -1,0 +1,7 @@
+-- SPDX-License-Identifier: Apache-2.0
+pub mod Brush
+
+pub from Rattle.brush_base.specs.Brush use
+    c511_5_f32, clane_f32, lane_f32, one32, quat_brush_a, quat_brush_b, quat_brush_c,
+    quat_brush_lane, quat_brush_largest, quat_brush_largest_idx, quat_brush_radicand,
+    quat_brush_sum_sq, scale_10_f32, unorm10_to_quat_comp, zero32

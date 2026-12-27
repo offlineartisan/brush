@@ -1,0 +1,31 @@
+// SPDX-License-Identifier: Apache-2.0
+#![targets("x86_64-linux")]
+#![total]
+
+//! C ABI bridge exporting proved `brush_base` and `brush_opt` kernels in `libbrush_rattle.so`.
+//!
+//! Zero `unsafe`, `#![total]`, `proved = True`, 0 axioms.
+//! Rattle lowers `src: &[u32]` to `(const uint32_t *src_ptr, size_t src_len)` and
+//! `dst: &mut [f32]` to `(float *dst_ptr, size_t dst_len)`.
+
+#[unsafe(no_mangle)]
+pub extern "C" fn brush_rattle_decode_quat_base(src: &[u32], dst: &mut [f32], count: usize)
+    requires {
+        (length src.now ≡ count)
+        × (length dst.old ≡ count * 4)
+    }
+    ensures len { length dst.new ≡ length dst.old }
+{
+    brush_base::decode_quat_batch_base(src, dst, count);
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn brush_rattle_decode_quat_opt(src: &[u32], dst: &mut [f32], count: usize)
+    requires {
+        (length src.now ≡ count)
+        × (length dst.old ≡ count * 4)
+    }
+    ensures len { length dst.new ≡ length dst.old }
+{
+    brush_opt::decode_quat_batch_opt(src, dst, count);
+}

@@ -1,0 +1,21 @@
+-- SPDX-License-Identifier: Apache-2.0
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.brush_base.crate.given use decode_quat_batch_base-given
+from Rattle.brush_base.specs use clane_f32, quat_brush_lane
+from RattleIeee.Float use canonicalize
+from native.List use get_or, length
+from std.Path use ◌≡◌
+
+abbrev pub decode_quat_batch_base {𝓁} : decode_quat_batch_base-given {𝓁, _}
+decode_quat_batch_base = record {
+  loop-q = λ now.
+    (now.q ≤ now.count)
+    × (length now.dst.old ≡ now.count * 4)
+    × ((k : ℕ) → k < now.q → (j : ℕ) → j < 4 →
+        clane_f32 now.dst.old (k * 4 + j)
+        ≡ canonicalize (quat_brush_lane (get_or now.src.now k 0) j));
+  loop-q-measure = λ now. now.count - now.q;
+}

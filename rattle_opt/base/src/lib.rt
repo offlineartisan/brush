@@ -1,0 +1,121 @@
+// SPDX-License-Identifier: Apache-2.0
+#![targets("x86_64-linux")]
+#![total]
+
+//! Proved scalar reference kernels (`brush_base`) for ArthurBrussee/brush `decode_quat`.
+//!
+//! Models the clamped 2+10+10+10-bit smallest-three quaternion decoder with precomputed
+//! scale and offset (`SQRT_2 / 1023.0` and `-0.5 * SQRT_2`), `#![total]`, `proved = True`,
+//! 0 axioms, 0 `unsafe`.
+
+use core::simd::prelude::*;
+use dsp_core::{add32, mul32, sqrt32_total, sub32};
+
+ghost { from native.List use get_or };
+ghost { from RattleIeee.Float use binary32, canonicalize };
+ghost { from RattleIeee.Convert use of_int };
+ghost { from RattleIntegers.Integer use pos };
+
+const C511_5: f32 = 511.5_f32;          // exact midpoint of [0, 1023] (0x43ffc000)
+const SCALE_10: f32 = 0.001382418_f32;    // SQRT_2 / 1023.0             (0x3ab53240)
+
+#[inline(always)]
+pub fn u32_to_f32(x: u32) -> f32
+    ensures { result ≡ of_int binary32 (pos x) }
+{
+    u32x2::from_array([x, 0]).cast::<f32>().to_array()[0]
+}
+
+#[inline(always)]
+pub fn unorm10_to_comp_scalar(u: u32) -> f32
+    ensures { canonicalize result ≡ specs.unorm10_to_quat_comp u }
+{
+    mul32(sub32(u32_to_f32(u), C511_5), SCALE_10)
+}
+
+#[inline(always)]
+pub fn decode_quat_one_base(value: u32) -> [f32; 4]
+    ensures vals {
+        (j : ℕ) → j < 4 →
+            specs.clane_f32 result j ≡ canonicalize (specs.quat_brush_lane value j)
+    }
+{
+    let il = (value >> 30) & 0x3;
+    let a = unorm10_to_comp_scalar((value >> 20) & 0x3ff);
+    let b = unorm10_to_comp_scalar((value >> 10) & 0x3ff);
+    let c = unorm10_to_comp_scalar(value & 0x3ff);
+
+    let len_sq = add32(add32(mul32(a, a), mul32(b, b)), mul32(c, c));
+    let rad = sub32(1.0_f32, len_sq).max(0.0_f32);
+    let d = sqrt32_total(rad);
+
+    if il == 0 {
+        [d, a, b, c]
+    } else if il == 1 {
+        [a, d, b, c]
+    } else if il == 2 {
+        [a, b, d, c]
+    } else {
+        [a, b, c, d]
+    }
+}
+
+pub fn decode_quat_batch_base(src: &[u32], dst: &mut [f32], count: usize)
+    requires {
+        (length src.now ≡ count)
+        × (length dst.old ≡ count * 4)
+    }
+    ensures len { length dst.new ≡ length dst.old }
+    ensures vals {
+        (q : ℕ) → q < count → (j : ℕ) → j < 4 →
+            specs.clane_f32 dst.new (q * 4 + j)
+            ≡ canonicalize (specs.quat_brush_lane (get_or src.now q 0) j)
+    }
+{
+    let mut q: usize = 0;
+    while q < count {
+        let out = decode_quat_one_base(src[q]);
+        let off = q * 4;
+        dst[off] = out[0];
+        dst[off + 1] = out[1];
+        dst[off + 2] = out[2];
+        dst[off + 3] = out[3];
+        q += 1;
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn test_decode_quat_base_edges()
+    panics_only_if { ⊤ }
+{
+    // Extreme inputs that caused NaN without clamping:
+    // 0x0000_0000: largest=0, a=b=c=0 -> sum_sq = 1.5 -> clamped to 0.0 -> d = 0.0
+    let z = decode_quat_one_base(0x0000_0000);
+    assert_eq!(z[0].to_bits(), 0.0_f32.to_bits());
+    assert!(z[1].is_finite() && z[2].is_finite() && z[3].is_finite());
+
+    // 0x3FFF_FFFF: largest=0, a=b=c=1023 -> sum_sq = 1.5 -> clamped to 0.0 -> d = 0.0
+    let m = decode_quat_one_base(0x3fff_ffff);
+    assert_eq!(m[0].to_bits(), 0.0_f32.to_bits());
+    assert!(m[1].is_finite() && m[2].is_finite() && m[3].is_finite());
+
+    // 0xFFFF_FFFF: largest=3, a=b=c=1023 -> d in slot 3 is 0.0
+    let f = decode_quat_one_base(0xffff_ffff);
+    assert_eq!(f[3].to_bits(), 0.0_f32.to_bits());
+    assert!(f[0].is_finite() && f[1].is_finite() && f[2].is_finite());
+
+    // Batch smoke test across all 4 largest indices
+    let inp: [u32; 4] = [
+        (0 << 30) | (512 << 20) | (512 << 10) | 512,
+        (1 << 30) | (512 << 20) | (512 << 10) | 512,
+        (2 << 30) | (512 << 20) | (512 << 10) | 512,
+        (3 << 30) | (512 << 20) | (512 << 10) | 512,
+    ];
+    let mut out: [f32; 16] = [0.0_f32; 16];
+    decode_quat_batch_base(&inp, &mut out, 4);
+    assert!(out[0] > 0.99_f32);
+    assert!(out[5] > 0.99_f32);
+    assert!(out[10] > 0.99_f32);
+    assert!(out[15] > 0.99_f32);
+}

@@ -1,0 +1,191 @@
+// SPDX-License-Identifier: Apache-2.0
+#![targets("x86_64-linux")]
+#![total]
+
+//! Proved AVX2-optimized kernels (`brush_opt`) for ArthurBrussee/brush `decode_quat`.
+//!
+//! Uses branchless per-slot component selection and exact midpoint subtraction
+//! `(u - 511.5) * (SQRT_2 / 1023.0)` with clamped radicand `max(1.0 - sum_sq, 0.0).sqrt()`.
+//! Every kernel proves the EXACT same IEEE-754 specification as `brush_base`
+//! (`0 ULP` parity, `#![total]`, `proved = True`, 0 axioms, 0 `unsafe`).
+
+use brush_base::{decode_quat_one_base, unorm10_to_comp_scalar};
+use core::simd::StdFloat;
+use core::simd::prelude::*;
+use dsp_core::{add32, load_u32x8, mul32, sqrt32_total, store_f32x8, sub32};
+
+ghost { from native.List use get_or };
+ghost { from RattleIeee.Float use canonicalize };
+
+const C511_5: f32 = 511.5_f32;          // exact midpoint of [0, 1023] (0x43ffc000)
+const SCALE_10: f32 = 0.001382418_f32;    // SQRT_2 / 1023.0             (0x3ab53240)
+
+#[inline(always)]
+fn scatter_quat(il: u32, d: f32, a: f32, b: f32, c: f32) -> [f32; 4]
+    ensures {
+        (il ≡ 0 → result ≡ [ d, a, b, c ])
+        × (il ≡ 1 → result ≡ [ a, d, b, c ])
+        × (il ≡ 2 → result ≡ [ a, b, d, c ])
+        × (il ≡ 3 → result ≡ [ a, b, c, d ])
+    }
+{
+    let w = if il == 0 { d } else { a };
+    let x = if il == 0 { a } else if il == 1 { d } else { b };
+    let y = if il < 2 { b } else if il == 2 { d } else { c };
+    let z = if il == 3 { d } else { c };
+    [w, x, y, z]
+}
+
+#[inline(always)]
+fn store_two_quats(dst: &mut [f32], off: usize, q0: [f32; 4], q1: [f32; 4])
+    requires { off + 8 ≤ length dst.old }
+    ensures len { length dst.new ≡ length dst.old }
+    ensures inside0 { (j : ℕ) → j < 4 → specs.lane_f32 dst.new (off + j) ≡ specs.lane_f32 q0 j }
+    ensures inside1 { (j : ℕ) → j < 4 → specs.lane_f32 dst.new (off + 4 + j) ≡ specs.lane_f32 q1 j }
+    ensures before { (k : ℕ) → k < off → specs.lane_f32 dst.new k ≡ specs.lane_f32 dst.old k }
+{
+    let v = f32x8::from_array([q0[0], q0[1], q0[2], q0[3], q1[0], q1[1], q1[2], q1[3]]);
+    store_f32x8(dst, off, v);
+}
+
+#[inline(never)]
+pub fn decode_quat_one_opt(value: u32) -> [f32; 4]
+    ensures vals {
+        (j : ℕ) → j < 4 →
+            specs.clane_f32 result j ≡ canonicalize (specs.quat_brush_lane value j)
+    }
+{
+    let il = value >> 30;
+    let a = unorm10_to_comp_scalar((value >> 20) & 0x3ff);
+    let b = unorm10_to_comp_scalar((value >> 10) & 0x3ff);
+    let c = unorm10_to_comp_scalar(value & 0x3ff);
+
+    let len_sq = add32(add32(mul32(a, a), mul32(b, b)), mul32(c, c));
+    let rad = sub32(1.0_f32, len_sq).max(0.0_f32);
+    let d = sqrt32_total(rad);
+
+    scatter_quat(il, d, a, b, c)
+}
+
+#[inline(always)]
+fn decode_quat_8(src: &[u32], dst: &mut [f32], p: usize)
+    requires {
+        (p + 8 ≤ length src.now)
+        × ((p + 8) * 4 ≤ length dst.old)
+    }
+    ensures len { length dst.new ≡ length dst.old }
+    ensures inside {
+        (l : ℕ) → l < 8 → (j : ℕ) → j < 4 →
+            specs.clane_f32 dst.new ((p + l) * 4 + j)
+            ≡ canonicalize (specs.quat_brush_lane (get_or src.now (p + l) 0) j)
+    }
+    ensures before { (k : ℕ) → k < p * 4 → specs.lane_f32 dst.new k ≡ specs.lane_f32 dst.old k }
+{
+    let w = load_u32x8(src, p);
+    let mask10 = u32x8::splat(0x3ff);
+    let mid_v = f32x8::splat(C511_5);
+    let scale_v = f32x8::splat(SCALE_10);
+    let one_v = f32x8::splat(1.0_f32);
+    let zero_v = f32x8::splat(0.0_f32);
+
+    let il_v = (w >> u32x8::splat(30)).to_array();
+    let au = (w >> u32x8::splat(20)) & mask10;
+    let bu = (w >> u32x8::splat(10)) & mask10;
+    let cu = w & mask10;
+
+    let a_v = (au.cast::<f32>() - mid_v) * scale_v;
+    let b_v = (bu.cast::<f32>() - mid_v) * scale_v;
+    let c_v = (cu.cast::<f32>() - mid_v) * scale_v;
+
+    let len_sq = (a_v * a_v + b_v * b_v) + c_v * c_v;
+    let d_v = (one_v - len_sq).simd_max(zero_v).sqrt();
+
+    let a_arr = a_v.to_array();
+    let b_arr = b_v.to_array();
+    let c_arr = c_v.to_array();
+    let d_arr = d_v.to_array();
+
+    let off = p * 4;
+    let q0 = scatter_quat(il_v[0], d_arr[0], a_arr[0], b_arr[0], c_arr[0]);
+    let q1 = scatter_quat(il_v[1], d_arr[1], a_arr[1], b_arr[1], c_arr[1]);
+    store_two_quats(dst, off, q0, q1);
+    let q2 = scatter_quat(il_v[2], d_arr[2], a_arr[2], b_arr[2], c_arr[2]);
+    let q3 = scatter_quat(il_v[3], d_arr[3], a_arr[3], b_arr[3], c_arr[3]);
+    store_two_quats(dst, off + 8, q2, q3);
+    let q4 = scatter_quat(il_v[4], d_arr[4], a_arr[4], b_arr[4], c_arr[4]);
+    let q5 = scatter_quat(il_v[5], d_arr[5], a_arr[5], b_arr[5], c_arr[5]);
+    store_two_quats(dst, off + 16, q4, q5);
+    let q6 = scatter_quat(il_v[6], d_arr[6], a_arr[6], b_arr[6], c_arr[6]);
+    let q7 = scatter_quat(il_v[7], d_arr[7], a_arr[7], b_arr[7], c_arr[7]);
+    store_two_quats(dst, off + 24, q6, q7);
+}
+
+#[inline(never)]
+pub fn decode_quat_batch_opt(src: &[u32], dst: &mut [f32], count: usize)
+    requires {
+        (length src.now ≡ count)
+        × (length dst.old ≡ count * 4)
+    }
+    ensures len { length dst.new ≡ length dst.old }
+    ensures vals {
+        (q : ℕ) → q < count → (j : ℕ) → j < 4 →
+            specs.clane_f32 dst.new (q * 4 + j)
+            ≡ canonicalize (specs.quat_brush_lane (get_or src.now q 0) j)
+    }
+{
+    let mut p: usize = 0;
+    'main: while p + 8 <= count {
+        decode_quat_8(src, dst, p);
+        p += 8;
+    }
+    'tail: while p < count {
+        let out = decode_quat_one_base(src[p]);
+        let off = p * 4;
+        dst[off] = out[0];
+        dst[off + 1] = out[1];
+        dst[off + 2] = out[2];
+        dst[off + 3] = out[3];
+        p += 1;
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn test_opt_eq_base_parity()
+    panics_only_if { ⊤ }
+{
+    let inp: [u32; 11] = [
+        0x0000_0000,
+        0x3fff_ffff,
+        0x7fff_ffff,
+        0xbfff_ffff,
+        0xffff_ffff,
+        (0 << 30) | (512 << 20) | (512 << 10) | 512,
+        (1 << 30) | (256 << 20) | (768 << 10) | 511,
+        (2 << 30) | (100 << 20) | (900 << 10) | 512,
+        (3 << 30) | (512 << 20) | (0 << 10) | 1023,
+        (1 << 30) | (1023 << 20) | (1023 << 10) | 0,
+        (2 << 30) | (0 << 20) | (0 << 10) | 1023,
+    ];
+    let mut b_out: [f32; 44] = [0.0_f32; 44];
+    let mut o_out: [f32; 44] = [0.0_f32; 44];
+    brush_base::decode_quat_batch_base(&inp, &mut b_out, 11);
+    decode_quat_batch_opt(&inp, &mut o_out, 11);
+
+    // Check SIMD main loop (indices 0..32) and scalar tail (indices 32..44)
+    assert_eq!(b_out[0].to_bits(), o_out[0].to_bits());
+    assert_eq!(b_out[0].to_bits(), 0.0_f32.to_bits());
+    assert_eq!(b_out[4].to_bits(), o_out[4].to_bits());
+    assert_eq!(b_out[4].to_bits(), 0.0_f32.to_bits());
+    assert_eq!(b_out[9].to_bits(), o_out[9].to_bits());
+    assert_eq!(b_out[14].to_bits(), o_out[14].to_bits());
+    assert_eq!(b_out[19].to_bits(), o_out[19].to_bits());
+    assert_eq!(b_out[20].to_bits(), o_out[20].to_bits());
+    assert_eq!(b_out[25].to_bits(), o_out[25].to_bits());
+    assert_eq!(b_out[30].to_bits(), o_out[30].to_bits());
+    assert_eq!(b_out[35].to_bits(), o_out[35].to_bits());
+    assert_eq!(b_out[37].to_bits(), o_out[37].to_bits());
+    assert_eq!(b_out[42].to_bits(), o_out[42].to_bits());
+    assert_eq!(b_out[43].to_bits(), o_out[43].to_bits());
+    assert!(o_out[0].is_finite() && o_out[4].is_finite() && o_out[43].is_finite());
+}

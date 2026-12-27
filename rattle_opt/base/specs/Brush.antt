@@ -1,0 +1,85 @@
+-- SPDX-License-Identifier: Apache-2.0
+-- Exact IEEE-754 binary32 specifications for ArthurBrussee/brush smallest-three
+-- 2+10+10+10-bit quantized quaternion decoding (`decode_quat`).
+-- Reuses `//dsp_core` specs with zero duplication.
+
+from Prim.Native.Nat use ℕ, ◌%◌, ◌/◌
+from Rattle.core.specs.Numbers.F64.Plain use greatest
+from Rattle.dsp_core.specs.Lanes use clane_f32, lane_f32, zero32
+from RattleIeee.Arithmetic use add, mul, sqrt, sub
+from RattleIeee.Bits use of_bits
+from RattleIeee.Convert use of_int
+from RattleIeee.Float use Float, binary32
+from RattleIntegers.Integer use pos
+from native.Bool use eqb
+from std.Bool use cond
+
+pub from Rattle.dsp_core.specs.Lanes use clane_f32, lane_f32, zero32
+
+-- Exact IEEE-754 binary32 constants for 10-bit smallest-three quaternion decode:
+--   one32        = 1.0f32               (0x3f800000)
+--   c511_5_f32   = 511.5f32             (0x43ffc000, exact in binary32)
+--   scale_10_f32 = SQRT_2 / 1023.0f32   (0x3ab53240)
+abbrev pub one32 : Float
+one32 = of_bits binary32 0x3f800000
+
+abbrev pub c511_5_f32 : Float
+c511_5_f32 = of_bits binary32 0x43ffc000
+
+abbrev pub scale_10_f32 : Float
+scale_10_f32 = of_bits binary32 0x3ab53240
+
+-- Decode a single 10-bit UNORM component u in [0, 1023] to [-1/sqrt(2), +1/sqrt(2)].
+-- Because 511.5 is exact in IEEE-754 binary32, (u as f32 - 511.5) is exact for all u in 0..=1023,
+-- so this uses one sub + one mul (no runtime float div) with lower error than (u/1023 - 0.5)/norm.
+abbrev pub unorm10_to_quat_comp : ℕ → Float
+unorm10_to_quat_comp u =
+    mul binary32 (sub binary32 (of_int binary32 (pos u)) c511_5_f32) scale_10_f32
+
+-- Packed 2+10+10+10-bit field extraction for word `w`:
+--   largest = bits [31:30]
+--   a       = bits [29:20]
+--   b       = bits [19:10]
+--   c       = bits [9:0]
+abbrev pub quat_brush_largest_idx : ℕ → ℕ
+quat_brush_largest_idx w = (w / 1073741824) % 4
+
+abbrev pub quat_brush_a : ℕ → Float
+quat_brush_a w = unorm10_to_quat_comp ((w / 1048576) % 1024)
+
+abbrev pub quat_brush_b : ℕ → Float
+quat_brush_b w = unorm10_to_quat_comp ((w / 1024) % 1024)
+
+abbrev pub quat_brush_c : ℕ → Float
+quat_brush_c w = unorm10_to_quat_comp (w % 1024)
+
+-- Exact left-associated Vec3::length_squared order: (a*a + b*b) + c*c
+abbrev pub quat_brush_sum_sq : Float → Float → Float → Float
+quat_brush_sum_sq a b c =
+    add binary32 (add binary32 (mul binary32 a a) (mul binary32 b b)) (mul binary32 c c)
+
+-- Clamped radicand: max(1.0 - (a*a + b*b + c*c), 0.0) so sqrt never receives a negative value
+-- on malformed/extreme 10-bit inputs (e.g. a=b=c=0 or a=b=c=1023 -> 1.0 - 1.5 = -0.5 -> 0.0).
+abbrev pub quat_brush_radicand : Float → Float → Float → Float
+quat_brush_radicand a b c =
+    greatest (sub binary32 one32 (quat_brush_sum_sq a b c)) zero32
+
+abbrev pub quat_brush_largest : ℕ → Float
+quat_brush_largest w =
+    sqrt binary32 (quat_brush_radicand (quat_brush_a w) (quat_brush_b w) (quat_brush_c w))
+
+-- Lane `j` (0=w, 1=x, 2=y, 3=z) of decoded smallest-three quaternion.
+abbrev pub quat_brush_lane : ℕ → ℕ → Float
+quat_brush_lane w j =
+    let il = quat_brush_largest_idx w in
+    let a = quat_brush_a w in
+    let b = quat_brush_b w in
+    let c = quat_brush_c w in
+    let d = quat_brush_largest w in
+    cond (eqb il 0)
+      (cond (eqb j 0) d (cond (eqb j 1) a (cond (eqb j 2) b c)))
+      (cond (eqb il 1)
+        (cond (eqb j 0) a (cond (eqb j 1) d (cond (eqb j 2) b c)))
+        (cond (eqb il 2)
+          (cond (eqb j 0) a (cond (eqb j 1) b (cond (eqb j 2) d c)))
+          (cond (eqb j 0) a (cond (eqb j 1) b (cond (eqb j 2) c d)))))

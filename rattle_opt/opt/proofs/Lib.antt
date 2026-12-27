@@ -1,0 +1,341 @@
+-- SPDX-License-Identifier: Apache-2.0
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use bit_and, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.brush_opt.crate.needs use
+    decode_quat_8-returns-clause-inside-goal, decode_quat_batch_opt-main-preserved-goal,
+    decode_quat_batch_opt-tail-preserved-goal, decode_quat_one_opt-returns-clause-vals-goal
+from Rattle.brush_opt.specs use
+    c511_5_f32, clane_f32, lane_f32, one32, quat_brush_a, quat_brush_b, quat_brush_c,
+    quat_brush_lane, quat_brush_largest, quat_brush_largest_idx, quat_brush_radicand,
+    quat_brush_sum_sq, scale_10_f32, unorm10_to_quat_comp, zero32
+from Rattle.core.specs.Lemmas.Auto use auto, with_elements, with_lists
+from Rattle.core.specs.Lemmas.Numbers.Simd use get_or-zip_with, lanes
+from Rattle.core.specs.Numbers.F64.Plain use greatest
+from Rattle.dsp_core.specs.Lemmas.Canon use canon, canon-idem, greatest-canon-l
+from Rattle.dsp_core.specs.Lemmas.IntSimdLanes use each_item_nat_lt, get_elem_to_get_or
+from Rattle.dsp_core.specs.Lemmas.SimdLanes use
+    elem_lane_f32, get_or-map-lt, simd_add_cc, simd_mul, simd_mul_cr, simd_sqrt, simd_sub_cr,
+    simd_sub_rc, splat_lane_eq, u_bin_lane, u_splat_lane
+from RattleIeee.Convert use of_int
+from RattleIeee.Float use Float, binary32, canonical_nan, canonicalize
+from RattleIntegers.Integer use pos
+from native.Bits use bit_and-two-pow-sub-one
+from native.List use elements, get_elem?-eq-get_or, get_or, length, lengths
+from std.List use List, [], map, zip_with, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+pub ruleset default_tactic =
+    ( auto, with_elements, with_lists, canon, lanes, elements, lengths, elem_lane_f32
+    , get_elem?-eq-get_or, bit_and-two-pow-sub-one, greatest-canon-l )
+
+-- Helper: prove that `scatter_quat`'s result matches `quat_brush_lane`.
+scatter_lane_eq :
+    (w il j : ℕ) (res : List Float) (d a b c : Float)
+    → il ≡ quat_brush_largest_idx w
+    → j < 4
+    → canonicalize d ≡ quat_brush_largest w
+    → canonicalize a ≡ canonicalize (quat_brush_a w)
+    → canonicalize b ≡ canonicalize (quat_brush_b w)
+    → canonicalize c ≡ canonicalize (quat_brush_c w)
+    → ((il ≡ 0 → res ≡ d ∷ a ∷ b ∷ c ∷ [])
+       × (il ≡ 1 → res ≡ a ∷ d ∷ b ∷ c ∷ [])
+       × (il ≡ 2 → res ≡ a ∷ b ∷ d ∷ c ∷ [])
+       × (il ≡ 3 → res ≡ a ∷ b ∷ c ∷ d ∷ []))
+    → clane_f32 res j ≡ canonicalize (quat_brush_lane w j)
+scatter_lane_eq w il j res d a b c hil hj hd ha hb hc hsc =
+    let il_lt : il < 4 = omega only hil in
+    let ils : (il ≡ 0) ⊎ (il ≡ 1) ⊎ (il ≡ 2) ⊎ (il ≡ 3) = omega only il_lt in
+    let js : (j ≡ 0) ⊎ (j ≡ 1) ⊎ (j ≡ 2) ⊎ (j ≡ 3) = omega only hj in
+    let hdc : canonicalize d ≡ canonicalize (quat_brush_largest w) =
+      sym (canon-idem d) ∙ ap canonicalize hd in
+    elim ils [
+      | inl i0 ↦
+          let hr = hsc.0 i0 in
+          elim js [
+            | inl j0 ↦ grind only (hil, i0, j0, hr, hdc)
+            | inr r1 ↦ elim r1 [
+                | inl j1 ↦ grind only (hil, i0, j1, hr, ha)
+                | inr r2 ↦ elim r2 [
+                    | inl j2 ↦ grind only (hil, i0, j2, hr, hb)
+                    | inr j3 ↦ grind only (hil, i0, j3, hr, hc)
+                  ]
+              ]
+          ]
+      | inr ir1 ↦ elim ir1 [
+          | inl i1 ↦
+              let hr = hsc.1 i1 in
+              elim js [
+                | inl j0 ↦ grind only (hil, i1, j0, hr, ha)
+                | inr r1 ↦ elim r1 [
+                    | inl j1 ↦ grind only (hil, i1, j1, hr, hdc)
+                    | inr r2 ↦ elim r2 [
+                        | inl j2 ↦ grind only (hil, i1, j2, hr, hb)
+                        | inr j3 ↦ grind only (hil, i1, j3, hr, hc)
+                      ]
+                  ]
+              ]
+          | inr ir2 ↦ elim ir2 [
+              | inl i2 ↦
+                  let hr = hsc.2 i2 in
+                  elim js [
+                    | inl j0 ↦ grind only (hil, i2, j0, hr, ha)
+                    | inr r1 ↦ elim r1 [
+                        | inl j1 ↦ grind only (hil, i2, j1, hr, hb)
+                        | inr r2 ↦ elim r2 [
+                            | inl j2 ↦ grind only (hil, i2, j2, hr, hdc)
+                            | inr j3 ↦ grind only (hil, i2, j3, hr, hc)
+                          ]
+                      ]
+                  ]
+              | inr i3 ↦
+                  let hr = hsc.3 i3 in
+                  elim js [
+                    | inl j0 ↦ grind only (hil, i3, j0, hr, ha)
+                    | inr r1 ↦ elim r1 [
+                        | inl j1 ↦ grind only (hil, i3, j1, hr, hb)
+                        | inr r2 ↦ elim r2 [
+                            | inl j2 ↦ grind only (hil, i3, j2, hr, hc)
+                            | inr j3 ↦ grind only (hil, i3, j3, hr, hdc)
+                          ]
+                      ]
+                  ]
+            ]
+        ]
+    ]
+
+pub decode_quat_one_opt-returns-clause-vals {𝓁} : decode_quat_one_opt-returns-clause-vals-goal {𝓁}
+decode_quat_one_opt-returns-clause-vals known j hj =
+    let h0 = bit_and-two-pow-sub-one 10 known.args.value in
+    let h1 = bit_and-two-pow-sub-one 10 (known.args.value / 1024) in
+    let h2 = bit_and-two-pow-sub-one 10 (known.args.value / 1048576) in
+    let hil : known.il.result ≡ quat_brush_largest_idx known.args.value =
+        omega only (known.il.is, known.ranges.value) in
+    let hd : canonicalize known.sqrt32_total-d.result ≡ quat_brush_largest known.args.value =
+        grind only (canon, greatest-canon-l, h0, h1, h2,
+                    known.unorm10_to_comp_scalar-a.ensures.value,
+                    known.unorm10_to_comp_scalar-b.ensures.value,
+                    known.unorm10_to_comp_scalar-c.ensures.value,
+                    known.mul32.ensures.value, known.mul32-2.ensures.value, known.mul32-3.ensures.value,
+                    known.add32.ensures.value, known.add32-len_sq.ensures.value,
+                    known.sub32.ensures.value, known.max-rad.ensures.value,
+                    known.sqrt32_total-d.ensures.value) in
+    scatter_lane_eq
+        known.args.value known.il.result j known.scatter_quat.result
+        known.sqrt32_total-d.result
+        known.unorm10_to_comp_scalar-a.result
+        known.unorm10_to_comp_scalar-b.result
+        known.unorm10_to_comp_scalar-c.result
+        hil hj hd
+        (grind only (h2, known.unorm10_to_comp_scalar-a.ensures.value))
+        (grind only (h1, known.unorm10_to_comp_scalar-b.ensures.value))
+        (grind only (h0, known.unorm10_to_comp_scalar-c.ensures.value))
+        known.scatter_quat.ensures.value
+
+-- Helper: prove lane `l` of `simd_max` equals `greatest`.
+simd_greatest_lane :
+    (a b r : List Float) (l : ℕ)
+    → r ≡ zip_with greatest a b → l < length a → l < length b
+    → lane_f32 r l ≡ greatest (lane_f32 a l) (lane_f32 b l)
+simd_greatest_lane a b r l eq ia ib =
+    ap (λ xs. get_or xs l canonical_nan) eq
+    ∙ get_or-zip_with greatest a b l canonical_nan canonical_nan canonical_nan ia ib
+
+pub decode_quat_batch_opt-main-preserved {𝓁} : decode_quat_batch_opt-main-preserved-goal {𝓁}
+decode_quat_batch_opt-main-preserved known =
+    ( omega
+    , grind only (known.main.invariant.1, known.decode_quat_8.ensures.len)
+    , λ q hq j hj.
+        let c1 : (q < known.main.p) ⊎ (known.main.p ≤ q) = omega in
+        elim c1 [
+          | inl lt_p ↦
+              ap canonicalize (known.decode_quat_8.ensures.before (q * 4 + j) (omega only (lt_p, hj)))
+              ∙ known.main.invariant.2 q lt_p j hj
+          | inr ge_p ↦
+              let l = q - known.main.p in
+              let hlt : l < 8 = omega only (ge_p, hq, known.p.is) in
+              let hqp : known.main.p + l ≡ q = omega only (ge_p, hq, known.p.is) in
+              ap canonicalize (ap (lane_f32 known.borrow-decode_quat_8.new) (omega only hqp))
+              ∙ known.decode_quat_8.ensures.inside l hlt j hj
+              ∙ grind only hqp
+        ] )
+
+pub decode_quat_batch_opt-tail-preserved {𝓁} : decode_quat_batch_opt-tail-preserved-goal {𝓁}
+decode_quat_batch_opt-tail-preserved known =
+    ( omega
+    , grind only (lengths, known.tail.invariant)
+    , λ q hq j hj.
+        let cases : (q < known.tail.p) ⊎ (q ≡ known.tail.p) = omega only (hq, known.p.is) in
+        elim cases [
+          | inl lt ↦
+              let prev = known.tail.invariant.2 q lt j hj in
+              grind (elements, known.off.is, lt, hj, prev)
+          | inr eq ↦
+              let hsrc : known.element-src.value ≡ get_or known.args.src.now q 0 =
+                  get_elem_to_get_or known.args.src.now known.tail.p known.element-src.value known.element-src.is
+                  ∙ ap (λ idx. get_or known.args.src.now idx 0) (sym eq) in
+              let hval : clane_f32 known.decode_quat_one_base-out.result j
+                  ≡ canonicalize (quat_brush_lane (get_or known.args.src.now q 0) j) =
+                  known.decode_quat_one_base-out.ensures.vals j hj
+                  ∙ ap (λ w. canonicalize (quat_brush_lane w j)) hsrc in
+              let h0 = elem_lane_f32 known.decode_quat_one_base-out.result 0 0 known.element-out.value refl known.element-out.is in
+              let h1 = elem_lane_f32 known.decode_quat_one_base-out.result 1 1 known.element-out-2.value refl known.element-out-2.is in
+              let h2 = elem_lane_f32 known.decode_quat_one_base-out.result 2 2 known.element-out-3.value refl known.element-out-3.is in
+              let h3 = elem_lane_f32 known.decode_quat_one_base-out.result 3 3 known.element-out-4.value refl known.element-out-4.is in
+              let js : (j ≡ 0) ⊎ (j ≡ 1) ⊎ (j ≡ 2) ⊎ (j ≡ 3) = omega only hj in
+              elim js [
+                  inl j0 ↦ grind only (elements, known.off.is, eq, j0, known.tail.invariant.1, known.element-dst.is, known.element-dst-2.is, known.element-dst-3.is, known.element-dst-4.is, h0, hval)
+                | inr r1 ↦ elim r1 [
+                      inl j1 ↦ grind only (elements, known.off.is, eq, j1, known.tail.invariant.1, known.element-dst.is, known.element-dst-2.is, known.element-dst-3.is, known.element-dst-4.is, h1, hval)
+                    | inr r2 ↦ elim r2 [
+                          inl j2 ↦ grind only (elements, known.off.is, eq, j2, known.tail.invariant.1, known.element-dst.is, known.element-dst-2.is, known.element-dst-3.is, known.element-dst-4.is, h2, hval)
+                        | inr j3 ↦ grind only (elements, known.off.is, eq, j3, known.tail.invariant.1, known.element-dst.is, known.element-dst-2.is, known.element-dst-3.is, known.element-dst-4.is, h3, hval)
+                      ]
+                  ]
+              ]
+        ] )
+
+-- Helper: prove lane `l` of `decode_quat_8`'s SIMD computation matches `quat_brush_lane`.
+decode_quat_8-lane :
+    (src : List ℕ) (p l j : ℕ) (w_val il_val : ℕ)
+    (d_val a_val b_val c_val : Float) (q_res : List Float)
+    → j < 4
+    → w_val ≡ get_or src (p + l) 0
+    → il_val ≡ quat_brush_largest_idx w_val
+    → canonicalize a_val ≡ unorm10_to_quat_comp ((w_val / 1048576) % 1024)
+    → canonicalize b_val ≡ unorm10_to_quat_comp ((w_val / 1024) % 1024)
+    → canonicalize c_val ≡ unorm10_to_quat_comp (w_val % 1024)
+    → canonicalize d_val ≡ quat_brush_largest w_val
+    → ((il_val ≡ 0 → q_res ≡ d_val ∷ a_val ∷ b_val ∷ c_val ∷ [])
+       × (il_val ≡ 1 → q_res ≡ a_val ∷ d_val ∷ b_val ∷ c_val ∷ [])
+       × (il_val ≡ 2 → q_res ≡ a_val ∷ b_val ∷ d_val ∷ c_val ∷ [])
+       × (il_val ≡ 3 → q_res ≡ a_val ∷ b_val ∷ c_val ∷ d_val ∷ []))
+    → clane_f32 q_res j ≡ canonicalize (quat_brush_lane (get_or src (p + l) 0) j)
+decode_quat_8-lane src p l j w_val il_val d_val a_val b_val c_val q_res hj hw hil ha hb hc hd hsc =
+    scatter_lane_eq
+        w_val il_val j q_res d_val a_val b_val c_val
+        hil hj hd
+        (sym (canon-idem a_val) ∙ ap canonicalize ha)
+        (sym (canon-idem b_val) ∙ ap canonicalize hb)
+        (sym (canon-idem c_val) ∙ ap canonicalize hc)
+        hsc
+    ∙ ap (λ ww. canonicalize (quat_brush_lane ww j)) hw
+
+pub decode_quat_8-returns-clause-inside {𝓁} : decode_quat_8-returns-clause-inside-goal {𝓁}
+decode_quat_8-returns-clause-inside known l hlt j hj =
+    let hw = known.load_u32x8-w.ensures.value l hlt in
+    let hm10 = u_splat_lane 8 1023 l known.splat-mask10.result known.splat-mask10.ensures.value hlt in
+    let hs30 = u_splat_lane 8 30 l known.splat.result known.splat.ensures.value hlt in
+    let hs20 = u_splat_lane 8 20 l known.splat-2.result known.splat-2.ensures.value hlt in
+    let hs10 = u_splat_lane 8 10 l known.splat-3.result known.splat-3.ensures.value hlt in
+    let hmid = splat_lane_eq 8 c511_5_f32 known.splat-mid_v.result l known.splat-mid_v.ensures.value hlt in
+    let hsc = splat_lane_eq 8 scale_10_f32 known.splat-scale_v.result l known.splat-scale_v.ensures.value hlt in
+    let h1 = splat_lane_eq 8 one32 known.splat-one_v.result l known.splat-one_v.ensures.value hlt in
+    let h0 = splat_lane_eq 8 zero32 known.splat-zero_v.result l known.splat-zero_v.ensures.value hlt in
+    let hshr30 = u_bin_lane (λ x y. x / 2 ^ (y % 32)) known.load_u32x8-w.result known.splat.result known.shr.result l known.shr.ensures.value omega omega in
+    let hshr20 = u_bin_lane (λ x y. x / 2 ^ (y % 32)) known.load_u32x8-w.result known.splat-2.result known.shr-2.result l known.shr-2.ensures.value omega omega in
+    let hshr10 = u_bin_lane (λ x y. x / 2 ^ (y % 32)) known.load_u32x8-w.result known.splat-3.result known.shr-3.result l known.shr-3.ensures.value omega omega in
+    let hau = u_bin_lane bit_and known.shr-2.result known.splat-mask10.result known.bitand-au.result l known.bitand-au.ensures.value omega omega in
+    let hbu = u_bin_lane bit_and known.shr-3.result known.splat-mask10.result known.bitand-bu.result l known.bitand-bu.ensures.value omega omega in
+    let hcu = u_bin_lane bit_and known.load_u32x8-w.result known.splat-mask10.result known.bitand-cu.result l known.bitand-cu.ensures.value omega omega in
+    let hca = ap (λ xs. lane_f32 xs l) known.cast.ensures.value ∙ get_or-map-lt (λ x. of_int binary32 (pos x)) known.bitand-au.result l 0 canonical_nan omega in
+    let hcb = ap (λ xs. lane_f32 xs l) known.cast-2.ensures.value ∙ get_or-map-lt (λ x. of_int binary32 (pos x)) known.bitand-bu.result l 0 canonical_nan omega in
+    let hcc = ap (λ xs. lane_f32 xs l) known.cast-3.ensures.value ∙ get_or-map-lt (λ x. of_int binary32 (pos x)) known.bitand-cu.result l 0 canonical_nan omega in
+    let hsuba = simd_sub_cr known.cast.result known.splat-mid_v.result known.sub.result l known.sub.ensures.value omega omega in
+    let hsubb = simd_sub_cr known.cast-2.result known.splat-mid_v.result known.sub-2.result l known.sub-2.ensures.value omega omega in
+    let hsubc = simd_sub_cr known.cast-3.result known.splat-mid_v.result known.sub-3.result l known.sub-3.ensures.value omega omega in
+    let hmula = simd_mul_cr known.sub.result known.splat-scale_v.result known.mul-a_v.result l known.mul-a_v.ensures.value omega omega in
+    let hmulb = simd_mul_cr known.sub-2.result known.splat-scale_v.result known.mul-b_v.result l known.mul-b_v.ensures.value omega omega in
+    let hmulc = simd_mul_cr known.sub-3.result known.splat-scale_v.result known.mul-c_v.result l known.mul-c_v.ensures.value omega omega in
+    let ha_eq : clane_f32 known.mul-a_v.result l ≡ unorm10_to_quat_comp ((get_or known.load_u32x8-w.result l 0 / 1048576) % 1024) =
+        grind only (hshr20, hs20, hau, hm10, hca, hmid, hsc, hsuba, hmula, bit_and-two-pow-sub-one 10 (get_or known.load_u32x8-w.result l 0 / 1048576), canon) in
+    let hb_eq : clane_f32 known.mul-b_v.result l ≡ unorm10_to_quat_comp ((get_or known.load_u32x8-w.result l 0 / 1024) % 1024) =
+        grind only (hshr10, hs10, hbu, hm10, hcb, hmid, hsc, hsubb, hmulb, bit_and-two-pow-sub-one 10 (get_or known.load_u32x8-w.result l 0 / 1024), canon) in
+    let hc_eq : clane_f32 known.mul-c_v.result l ≡ unorm10_to_quat_comp (get_or known.load_u32x8-w.result l 0 % 1024) =
+        grind only (hcu, hm10, hcc, hmid, hsc, hsubc, hmulc, bit_and-two-pow-sub-one 10 (get_or known.load_u32x8-w.result l 0), canon) in
+    let ha2 = simd_mul known.mul-a_v.result known.mul-a_v.result known.mul.result l known.mul.ensures.value omega omega in
+    let hb2 = simd_mul known.mul-b_v.result known.mul-b_v.result known.mul-2.result l known.mul-2.ensures.value omega omega in
+    let hadd1 = simd_add_cc known.mul.result known.mul-2.result known.add.result l known.add.ensures.value omega omega in
+    let hc2 = simd_mul known.mul-c_v.result known.mul-c_v.result known.mul-3.result l known.mul-3.ensures.value omega omega in
+    let hadd2 = simd_add_cc known.add.result known.mul-3.result known.add-len_sq.result l known.add-len_sq.ensures.value omega omega in
+    let hsub1 = simd_sub_rc known.splat-one_v.result known.add-len_sq.result known.sub-4.result l known.sub-4.ensures.value omega omega in
+    let hmax = simd_greatest_lane known.sub-4.result known.splat-zero_v.result known.simd_max.result l known.simd_max.ensures.value omega omega in
+    let hsq = simd_sqrt known.simd_max.result known.sqrt-d_v.result l known.sqrt-d_v.ensures.value omega in
+    let hd_eq : clane_f32 known.sqrt-d_v.result l ≡ quat_brush_largest (get_or known.load_u32x8-w.result l 0) =
+        grind only (ha_eq, hb_eq, hc_eq, h1, h0, ha2, hb2, hadd1, hc2, hadd2, hsub1, hmax, hsq, canon, greatest-canon-l) in
+    let hw_lt : get_or known.load_u32x8-w.result l 0 < 4294967296 =
+        omega only (hw, each_item_nat_lt 4294967296 known.args.src.now (λ i v hv. known.ranges.src-items i v hv) (known.args.p + l) (omega only (known.requires.0, hlt))) in
+    let hil_eq : get_or known.shr.result l 0 ≡ quat_brush_largest_idx (get_or known.load_u32x8-w.result l 0) =
+        grind only (hshr30, hs30, hw_lt) in
+    let hstore01 = known.store_two_quats.ensures in
+    let hstore23 = known.store_two_quats-2.ensures in
+    let hstore45 = known.store_two_quats-3.ensures in
+    let hstore67 = known.store_two_quats-4.ensures in
+    let hend = known.end-dst in
+    let ls : (l ≡ 0) ⊎ (l ≡ 1) ⊎ (l ≡ 2) ⊎ (l ≡ 3) ⊎ (l ≡ 4) ⊎ (l ≡ 5) ⊎ (l ≡ 6) ⊎ (l ≡ 7) = omega only hlt in
+    elim ls [
+      | inl l0 ↦
+          let hidx : (known.args.p + l) * 4 + j ≡ known.off.result + j = omega only (known.off.is, l0) in
+          let hdst = ap (λ xs. clane_f32 xs ((known.args.p + l) * 4 + j)) hend ∙ ap canonicalize (ap (lane_f32 known.borrow-store_two_quats-4.new) hidx
+                     ∙ hstore67.before (known.off.result + j) (omega only (hj))
+                     ∙ hstore45.before (known.off.result + j) (omega only (hj))
+                     ∙ hstore23.before (known.off.result + j) (omega only (hj))
+                     ∙ hstore01.inside0 j hj) in
+          hdst ∙ decode_quat_8-lane known.args.src.now known.args.p 0 j (get_or known.load_u32x8-w.result 0 0) known.element-il_v.value known.element-d_arr.value known.element-a_arr.value known.element-b_arr.value known.element-c_arr.value known.scatter_quat-q0.result hj (known.load_u32x8-w.ensures.value 0 omega) (grind only (hil_eq, l0, get_elem_to_get_or known.to_array-il_v.result 0 known.element-il_v.value known.element-il_v.is, known.to_array-il_v.ensures.value)) (grind only (ha_eq, l0, elem_lane_f32 known.to_array-a_arr.result 0 0 known.element-a_arr.value refl known.element-a_arr.is, known.to_array-a_arr.ensures.value)) (grind only (hb_eq, l0, elem_lane_f32 known.to_array-b_arr.result 0 0 known.element-b_arr.value refl known.element-b_arr.is, known.to_array-b_arr.ensures.value)) (grind only (hc_eq, l0, elem_lane_f32 known.to_array-c_arr.result 0 0 known.element-c_arr.value refl known.element-c_arr.is, known.to_array-c_arr.ensures.value)) (grind only (hd_eq, l0, elem_lane_f32 known.to_array-d_arr.result 0 0 known.element-d_arr.value refl known.element-d_arr.is, known.to_array-d_arr.ensures.value)) known.scatter_quat-q0.ensures.value ∙ grind only l0
+      | inr r1 ↦ elim r1 [
+      | inl l1 ↦
+          let hidx : (known.args.p + l) * 4 + j ≡ known.off.result + 4 + j = omega only (known.off.is, l1) in
+          let hdst = ap (λ xs. clane_f32 xs ((known.args.p + l) * 4 + j)) hend ∙ ap canonicalize (ap (lane_f32 known.borrow-store_two_quats-4.new) hidx
+                     ∙ hstore67.before (known.off.result + 4 + j) (omega only (hj))
+                     ∙ hstore45.before (known.off.result + 4 + j) (omega only (hj))
+                     ∙ hstore23.before (known.off.result + 4 + j) (omega only (hj))
+                     ∙ hstore01.inside1 j hj) in
+          hdst ∙ decode_quat_8-lane known.args.src.now known.args.p 1 j (get_or known.load_u32x8-w.result 1 0) known.element-il_v-2.value known.element-d_arr-2.value known.element-a_arr-2.value known.element-b_arr-2.value known.element-c_arr-2.value known.scatter_quat-q1.result hj (known.load_u32x8-w.ensures.value 1 omega) (grind only (hil_eq, l1, get_elem_to_get_or known.to_array-il_v.result 1 known.element-il_v-2.value known.element-il_v-2.is, known.to_array-il_v.ensures.value)) (grind only (ha_eq, l1, elem_lane_f32 known.to_array-a_arr.result 1 1 known.element-a_arr-2.value refl known.element-a_arr-2.is, known.to_array-a_arr.ensures.value)) (grind only (hb_eq, l1, elem_lane_f32 known.to_array-b_arr.result 1 1 known.element-b_arr-2.value refl known.element-b_arr-2.is, known.to_array-b_arr.ensures.value)) (grind only (hc_eq, l1, elem_lane_f32 known.to_array-c_arr.result 1 1 known.element-c_arr-2.value refl known.element-c_arr-2.is, known.to_array-c_arr.ensures.value)) (grind only (hd_eq, l1, elem_lane_f32 known.to_array-d_arr.result 1 1 known.element-d_arr-2.value refl known.element-d_arr-2.is, known.to_array-d_arr.ensures.value)) known.scatter_quat-q1.ensures.value ∙ grind only l1
+      | inr r2 ↦ elim r2 [
+      | inl l2 ↦
+          let hidx : (known.args.p + l) * 4 + j ≡ known.off.result + 8 + j = omega only (known.off.is, l2) in
+          let hdst = ap (λ xs. clane_f32 xs ((known.args.p + l) * 4 + j)) hend ∙ ap canonicalize (ap (lane_f32 known.borrow-store_two_quats-4.new) hidx
+                     ∙ hstore67.before (known.off.result + 8 + j) (omega only (hj))
+                     ∙ hstore45.before (known.off.result + 8 + j) (omega only (hj))
+                     ∙ hstore23.inside0 j hj) in
+          hdst ∙ decode_quat_8-lane known.args.src.now known.args.p 2 j (get_or known.load_u32x8-w.result 2 0) known.element-il_v-3.value known.element-d_arr-3.value known.element-a_arr-3.value known.element-b_arr-3.value known.element-c_arr-3.value known.scatter_quat-q2.result hj (known.load_u32x8-w.ensures.value 2 omega) (grind only (hil_eq, l2, get_elem_to_get_or known.to_array-il_v.result 2 known.element-il_v-3.value known.element-il_v-3.is, known.to_array-il_v.ensures.value)) (grind only (ha_eq, l2, elem_lane_f32 known.to_array-a_arr.result 2 2 known.element-a_arr-3.value refl known.element-a_arr-3.is, known.to_array-a_arr.ensures.value)) (grind only (hb_eq, l2, elem_lane_f32 known.to_array-b_arr.result 2 2 known.element-b_arr-3.value refl known.element-b_arr-3.is, known.to_array-b_arr.ensures.value)) (grind only (hc_eq, l2, elem_lane_f32 known.to_array-c_arr.result 2 2 known.element-c_arr-3.value refl known.element-c_arr-3.is, known.to_array-c_arr.ensures.value)) (grind only (hd_eq, l2, elem_lane_f32 known.to_array-d_arr.result 2 2 known.element-d_arr-3.value refl known.element-d_arr-3.is, known.to_array-d_arr.ensures.value)) known.scatter_quat-q2.ensures.value ∙ grind only l2
+      | inr r3 ↦ elim r3 [
+      | inl l3 ↦
+          let hidx : (known.args.p + l) * 4 + j ≡ known.off.result + 12 + j = omega only (known.off.is, l3) in
+          let hdst = ap (λ xs. clane_f32 xs ((known.args.p + l) * 4 + j)) hend ∙ ap canonicalize (ap (lane_f32 known.borrow-store_two_quats-4.new) hidx
+                     ∙ hstore67.before (known.off.result + 12 + j) (omega only (hj))
+                     ∙ hstore45.before (known.off.result + 12 + j) (omega only (hj))
+                     ∙ ap (lane_f32 known.borrow-store_two_quats-2.new) omega
+                     ∙ hstore23.inside1 j hj) in
+          hdst ∙ decode_quat_8-lane known.args.src.now known.args.p 3 j (get_or known.load_u32x8-w.result 3 0) known.element-il_v-4.value known.element-d_arr-4.value known.element-a_arr-4.value known.element-b_arr-4.value known.element-c_arr-4.value known.scatter_quat-q3.result hj (known.load_u32x8-w.ensures.value 3 omega) (grind only (hil_eq, l3, get_elem_to_get_or known.to_array-il_v.result 3 known.element-il_v-4.value known.element-il_v-4.is, known.to_array-il_v.ensures.value)) (grind only (ha_eq, l3, elem_lane_f32 known.to_array-a_arr.result 3 3 known.element-a_arr-4.value refl known.element-a_arr-4.is, known.to_array-a_arr.ensures.value)) (grind only (hb_eq, l3, elem_lane_f32 known.to_array-b_arr.result 3 3 known.element-b_arr-4.value refl known.element-b_arr-4.is, known.to_array-b_arr.ensures.value)) (grind only (hc_eq, l3, elem_lane_f32 known.to_array-c_arr.result 3 3 known.element-c_arr-4.value refl known.element-c_arr-4.is, known.to_array-c_arr.ensures.value)) (grind only (hd_eq, l3, elem_lane_f32 known.to_array-d_arr.result 3 3 known.element-d_arr-4.value refl known.element-d_arr-4.is, known.to_array-d_arr.ensures.value)) known.scatter_quat-q3.ensures.value ∙ grind only l3
+      | inr r4 ↦ elim r4 [
+      | inl l4 ↦
+          let hidx : (known.args.p + l) * 4 + j ≡ known.off.result + 16 + j = omega only (known.off.is, l4) in
+          let hdst = ap (λ xs. clane_f32 xs ((known.args.p + l) * 4 + j)) hend ∙ ap canonicalize (ap (lane_f32 known.borrow-store_two_quats-4.new) hidx
+                     ∙ hstore67.before (known.off.result + 16 + j) (omega only (hj))
+                     ∙ hstore45.inside0 j hj) in
+          hdst ∙ decode_quat_8-lane known.args.src.now known.args.p 4 j (get_or known.load_u32x8-w.result 4 0) known.element-il_v-5.value known.element-d_arr-5.value known.element-a_arr-5.value known.element-b_arr-5.value known.element-c_arr-5.value known.scatter_quat-q4.result hj (known.load_u32x8-w.ensures.value 4 omega) (grind only (hil_eq, l4, get_elem_to_get_or known.to_array-il_v.result 4 known.element-il_v-5.value known.element-il_v-5.is, known.to_array-il_v.ensures.value)) (grind only (ha_eq, l4, elem_lane_f32 known.to_array-a_arr.result 4 4 known.element-a_arr-5.value refl known.element-a_arr-5.is, known.to_array-a_arr.ensures.value)) (grind only (hb_eq, l4, elem_lane_f32 known.to_array-b_arr.result 4 4 known.element-b_arr-5.value refl known.element-b_arr-5.is, known.to_array-b_arr.ensures.value)) (grind only (hc_eq, l4, elem_lane_f32 known.to_array-c_arr.result 4 4 known.element-c_arr-5.value refl known.element-c_arr-5.is, known.to_array-c_arr.ensures.value)) (grind only (hd_eq, l4, elem_lane_f32 known.to_array-d_arr.result 4 4 known.element-d_arr-5.value refl known.element-d_arr-5.is, known.to_array-d_arr.ensures.value)) known.scatter_quat-q4.ensures.value ∙ grind only l4
+      | inr r5 ↦ elim r5 [
+      | inl l5 ↦
+          let hidx : (known.args.p + l) * 4 + j ≡ known.off.result + 20 + j = omega only (known.off.is, l5) in
+          let hdst = ap (λ xs. clane_f32 xs ((known.args.p + l) * 4 + j)) hend ∙ ap canonicalize (ap (lane_f32 known.borrow-store_two_quats-4.new) hidx
+                     ∙ hstore67.before (known.off.result + 20 + j) (omega only (hj))
+                     ∙ ap (lane_f32 known.borrow-store_two_quats-3.new) omega
+                     ∙ hstore45.inside1 j hj) in
+          hdst ∙ decode_quat_8-lane known.args.src.now known.args.p 5 j (get_or known.load_u32x8-w.result 5 0) known.element-il_v-6.value known.element-d_arr-6.value known.element-a_arr-6.value known.element-b_arr-6.value known.element-c_arr-6.value known.scatter_quat-q5.result hj (known.load_u32x8-w.ensures.value 5 omega) (grind only (hil_eq, l5, get_elem_to_get_or known.to_array-il_v.result 5 known.element-il_v-6.value known.element-il_v-6.is, known.to_array-il_v.ensures.value)) (grind only (ha_eq, l5, elem_lane_f32 known.to_array-a_arr.result 5 5 known.element-a_arr-6.value refl known.element-a_arr-6.is, known.to_array-a_arr.ensures.value)) (grind only (hb_eq, l5, elem_lane_f32 known.to_array-b_arr.result 5 5 known.element-b_arr-6.value refl known.element-b_arr-6.is, known.to_array-b_arr.ensures.value)) (grind only (hc_eq, l5, elem_lane_f32 known.to_array-c_arr.result 5 5 known.element-c_arr-6.value refl known.element-c_arr-6.is, known.to_array-c_arr.ensures.value)) (grind only (hd_eq, l5, elem_lane_f32 known.to_array-d_arr.result 5 5 known.element-d_arr-6.value refl known.element-d_arr-6.is, known.to_array-d_arr.ensures.value)) known.scatter_quat-q5.ensures.value ∙ grind only l5
+      | inr r6 ↦ elim r6 [
+      | inl l6 ↦
+          let hidx : (known.args.p + l) * 4 + j ≡ known.off.result + 24 + j = omega only (known.off.is, l6) in
+          let hdst = ap (λ xs. clane_f32 xs ((known.args.p + l) * 4 + j)) hend ∙ ap canonicalize (ap (lane_f32 known.borrow-store_two_quats-4.new) hidx
+                     ∙ hstore67.inside0 j hj) in
+          hdst ∙ decode_quat_8-lane known.args.src.now known.args.p 6 j (get_or known.load_u32x8-w.result 6 0) known.element-il_v-7.value known.element-d_arr-7.value known.element-a_arr-7.value known.element-b_arr-7.value known.element-c_arr-7.value known.scatter_quat-q6.result hj (known.load_u32x8-w.ensures.value 6 omega) (grind only (hil_eq, l6, get_elem_to_get_or known.to_array-il_v.result 6 known.element-il_v-7.value known.element-il_v-7.is, known.to_array-il_v.ensures.value)) (grind only (ha_eq, l6, elem_lane_f32 known.to_array-a_arr.result 6 6 known.element-a_arr-7.value refl known.element-a_arr-7.is, known.to_array-a_arr.ensures.value)) (grind only (hb_eq, l6, elem_lane_f32 known.to_array-b_arr.result 6 6 known.element-b_arr-7.value refl known.element-b_arr-7.is, known.to_array-b_arr.ensures.value)) (grind only (hc_eq, l6, elem_lane_f32 known.to_array-c_arr.result 6 6 known.element-c_arr-7.value refl known.element-c_arr-7.is, known.to_array-c_arr.ensures.value)) (grind only (hd_eq, l6, elem_lane_f32 known.to_array-d_arr.result 6 6 known.element-d_arr-7.value refl known.element-d_arr-7.is, known.to_array-d_arr.ensures.value)) known.scatter_quat-q6.ensures.value ∙ grind only l6
+      | inr l7 ↦
+          let hidx : (known.args.p + l) * 4 + j ≡ known.off.result + 28 + j = omega only (known.off.is, l7) in
+          let hdst = ap (λ xs. clane_f32 xs ((known.args.p + l) * 4 + j)) hend ∙ ap canonicalize (ap (lane_f32 known.borrow-store_two_quats-4.new) hidx
+                     ∙ ap (lane_f32 known.borrow-store_two_quats-4.new) omega
+                     ∙ hstore67.inside1 j hj) in
+          hdst ∙ decode_quat_8-lane known.args.src.now known.args.p 7 j (get_or known.load_u32x8-w.result 7 0) known.element-il_v-8.value known.element-d_arr-8.value known.element-a_arr-8.value known.element-b_arr-8.value known.element-c_arr-8.value known.scatter_quat-q7.result hj (known.load_u32x8-w.ensures.value 7 omega) (grind only (hil_eq, l7, get_elem_to_get_or known.to_array-il_v.result 7 known.element-il_v-8.value known.element-il_v-8.is, known.to_array-il_v.ensures.value)) (grind only (ha_eq, l7, elem_lane_f32 known.to_array-a_arr.result 7 7 known.element-a_arr-8.value refl known.element-a_arr-8.is, known.to_array-a_arr.ensures.value)) (grind only (hb_eq, l7, elem_lane_f32 known.to_array-b_arr.result 7 7 known.element-b_arr-8.value refl known.element-b_arr-8.is, known.to_array-b_arr.ensures.value)) (grind only (hc_eq, l7, elem_lane_f32 known.to_array-c_arr.result 7 7 known.element-c_arr-8.value refl known.element-c_arr-8.is, known.to_array-c_arr.ensures.value)) (grind only (hd_eq, l7, elem_lane_f32 known.to_array-d_arr.result 7 7 known.element-d_arr-8.value refl known.element-d_arr-8.is, known.to_array-d_arr.ensures.value)) known.scatter_quat-q7.ensures.value ∙ grind only l7
+      ] ] ] ] ] ]
+    ]
